@@ -1,0 +1,38 @@
+# Dependencies and build output
+node_modules/
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# Secrets: keep only the example file in git
+.env
+.env.*
+!.env.example
+
+# Logs (PM2 / nest output, tool run logs)
+*.log
+logs/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Local data: the old JSON stores hold traveler accounts (emails, password hashes) and trips
+data/
+
+# Backup copies left by tools
+*.bak
+*.bak-*
+*.orig
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Temporary files
+tmp/
+temp/
+.tmp/
