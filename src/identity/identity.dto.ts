@@ -5,6 +5,8 @@ export class RegisterIdentityDto { @ApiProperty({ example: 'traveler@example.com
 export class LoginIdentityDto { @ApiProperty({ example: 'traveler@example.com' }) @IsEmail() email!: string; @ApiProperty({ format: 'password' }) @IsString() password!: string; @ApiPropertyOptional({ description: 'The calling product verified that the person owns this email; with the correct password this marks the identity verified' }) @IsOptional() @IsBoolean() emailVerified?: boolean; }
 export class RefreshIdentityDto { @ApiProperty() @IsString() refreshToken!: string; }
 export class ValidateIdentityDto { @ApiProperty() @IsString() accessToken!: string; }
+export class CreateMobileHandoffDto { @ApiProperty({ format: 'uuid', description: 'TravelerCore subject of the source product\'s authenticated user. Sent only by that product backend.' }) @IsUUID() subject!: string; @ApiProperty({ example: 'smarttravel', description: 'Registered TravelerCore client that will consume this code.' }) @IsString() @MaxLength(64) targetClient!: string; }
+export class ExchangeMobileHandoffDto { @ApiProperty({ description: 'Single-use code received through the verified App/Universal Link.' }) @IsString() @MaxLength(200) code!: string; }
 export class IssueIdentityDto { @ApiProperty({ example: 'traveler@example.com' }) @IsEmail() email!: string; }
 /** The calling backend has already verified the upstream token. Never expose this endpoint to browsers. */
 export class IssueProviderIdentityDto {

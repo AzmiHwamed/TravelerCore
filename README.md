@@ -70,6 +70,10 @@ Each app needs the matching `TRAVELER_CORE_CLIENT` (its own `name:secret` from `
 
 All bodies are JSON. `subject` is the traveler's Core UUID.
 
+### Native app handoff — `/api/internal/identity/mobile-handoff`
+
+For browser-free GoCity ⇄ SmartTravel sign-in, the authenticated source product backend creates a code with `POST create` (`{subject, targetClient}`). It opens the target app through a **verified App Link / Universal Link** with the returned `code`. The target app sends the code to its own backend, which calls `POST exchange`; only that target backend can redeem it. Codes are random, stored only as SHA-256 hashes, single-use, and expire after 60 seconds. Never put a JWT or refresh token in a link.
+
 ### Browser SSO — `/api/sso` (called by the web apps with `credentials: 'include'`, no app credential)
 
 | Route | Purpose |

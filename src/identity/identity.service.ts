@@ -2,7 +2,7 @@ import { ConflictException, Injectable, Logger, NotFoundException, OnModuleInit,
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
-import { createHash, randomUUID } from 'crypto';
+import { createHash, randomBytes, randomUUID } from 'crypto';
 import { existsSync, readFileSync, renameSync } from 'fs';
 import { join } from 'path';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -11,6 +11,7 @@ import { CoreAccount } from './entities/core-account.entity';
 import { CoreAccountLink } from './entities/core-account-link.entity';
 import { CoreProviderLink } from './entities/core-provider-link.entity';
 import { CoreRefreshToken } from './entities/core-refresh-token.entity';
+import { CoreMobileHandoff } from './entities/core-mobile-handoff.entity';
 import { IssueProviderIdentityDto, LoginIdentityDto, RegisterIdentityDto } from './identity.dto';
 
 type TokenType = 'access' | 'refresh';
@@ -32,7 +33,7 @@ export class IdentityService implements OnModuleInit {
   private readonly accessTtl: string;
   private readonly publicUrl: string;
 
-  constructor(private readonly jwt: JwtService, @InjectRepository(CoreAccount) private readonly repository: Repository<CoreAccount>, @InjectRepository(CoreAccountLink) private readonly links: Repository<CoreAccountLink>, @InjectRepository(CoreProviderLink) private readonly providerLinks: Repository<CoreProviderLink>, @InjectRepository(CoreRefreshToken) private readonly refreshTokens: Repository<CoreRefreshToken>, config: ConfigService) {
+  constructor(private readonly jwt: JwtService, @InjectRepository(CoreAccount) private readonly repository: Repository<CoreAccount>, @InjectRepository(CoreAccountLink) private readonly links: Repository<CoreAccountLink>, @InjectRepository(CoreProviderLink) private readonly providerLinks: Repository<CoreProviderLink>, @InjectRepository(CoreRefreshToken) private readonly refreshTokens: Repository<CoreRefreshToken>, @InjectRepository(CoreMobileHandoff) private readonly mobileHandoffs: Repository<CoreMobileHandoff>, config: ConfigService) {
     this.refreshTtlDays = Number(config.get('TRAVELER_CORE_REFRESH_TTL_DAYS') ?? 30);
     this.accessTtl = config.get<string>('TRAVELER_CORE_ACCESS_TTL') ?? '15m';
     this.publicUrl = (config.get<string>('TRAVELER_CORE_PUBLIC_URL') || `http://localhost:${config.get<string>('PORT') ?? 3002}`).replace(/\/+$/, '');
@@ -189,6 +190,31 @@ export class IdentityService implements OnModuleInit {
     return this.profile(account);
   }
 
+  /** Creates a code that the destination product can exchange once for its own Core token pair. */
+  async createMobileHandoff(sourceClient: string, targetClient: string, subject: string) {
+    if (sourceClient === targetClient) throw new ConflictException({ code: 'HANDOFF_TARGET_INVALID', message: 'The destination app must be different from the current app.' });
+    const account = await this.repository.findOneBy({ id: subject, enabled: true });
+    if (!account) throw new UnauthorizedException({ code: 'SOURCE_NOT_LINKED', message: 'The current product is not linked to this traveler.' });
+    if (!(await this.isLinked(account.id, sourceClient))) throw new UnauthorizedException({ code: 'SOURCE_NOT_LINKED', message: 'The current product is not linked to this traveler.' });
+    const code = randomBytes(32).toString('base64url');
+    const expiresAt = new Date(Date.now() + 60_000);
+    await this.mobileHandoffs.insert({ codeHash: this.handoffCodeHash(code), subject: account.id, sourceClient, targetClient, expiresAt, usedAt: null });
+    return { code, expiresIn: 60 };
+  }
+
+  /** Atomically consumes a handoff code. Only the product named by the source can redeem it. */
+  async exchangeMobileHandoff(targetClient: string, code: string) {
+    const codeHash = this.handoffCodeHash(code);
+    const handoff = await this.mobileHandoffs.findOneBy({ codeHash });
+    if (!handoff || handoff.targetClient !== targetClient || handoff.usedAt || handoff.expiresAt.getTime() <= Date.now()) throw new UnauthorizedException({ code: 'HANDOFF_INVALID', message: 'This app handoff is invalid, expired, or has already been used.' });
+    const used = await this.mobileHandoffs.update({ id: handoff.id, usedAt: IsNull() }, { usedAt: new Date() });
+    if (!used.affected) throw new UnauthorizedException({ code: 'HANDOFF_INVALID', message: 'This app handoff has already been used.' });
+    const account = await this.repository.findOneBy({ id: handoff.subject });
+    if (!account || !account.enabled) throw new UnauthorizedException({ code: 'IDENTITY_NOT_AVAILABLE', message: 'This shared TravelerCore account is unavailable.' });
+    await this.recordLink(account.id, targetClient);
+    return this.tokens(account);
+  }
+
   /** Signs the user out of every product by invalidating all existing access and refresh tokens. */
   async revokeAllSessions(refreshToken: string) {
     const verified = await this.verifyWithClaims(refreshToken, 'refresh');
@@ -224,6 +250,8 @@ export class IdentityService implements OnModuleInit {
   private legacyTokenId(token: string) {
     return `legacy:${createHash('sha256').update(token).digest('hex').slice(0, 64)}`;
   }
+
+  private handoffCodeHash(code: string) { return createHash('sha256').update(code).digest('hex'); }
 
   private async revokeFamily(familyId: string, reason: string) {
     await this.refreshTokens.update({ familyId, revokedAt: IsNull() }, { revokedAt: new Date(), revokedReason: reason });
